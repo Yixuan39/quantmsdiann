@@ -1,5 +1,5 @@
 name: infin_dia_presearch
-description: InfinDIA pre-search of the DIA runs against the FASTA, producing a reduced empirical spectral library (DIA-NN >= 2.3.0).
+description: InfinDIA pre-search shard (or single-task run) of MS files against the FASTA, emitting per-file *.pre.quant checkpoints for ASSEMBLE_INFIN_DIA_LIBRARY (DIA-NN >= 2.3.0).
 keywords:
   - DIA-NN
   - InfinDIA
@@ -13,7 +13,7 @@ tools:
 input:
   - ms_files:
       type: file
-      description: All MS files of the experiment, searched together
+      description: One or more MS files assigned to this pre-search shard
   - fasta:
       type: file
       description: FASTA sequence database
@@ -28,15 +28,22 @@ input:
   - diann_license:
       type: file
       description: Optional DIA-NN Enterprise license key file (pass [] when not used)
+  - emit_library:
+      type: boolean
+      description: Emit infindia_library.parquet directly (single-task mode when infin_dia_batch_size <= 0)
 output:
+  - pre_quant:
+      type: file
+      description: Per-file InfinDIA pre-search *.pre.quant files
+      pattern: "*.pre.quant"
   - library:
       type: file
-      description: Empirical spectral library from the InfinDIA pre-search, used by the conventional search
+      description: Optional empirical spectral library when run in single-task mode
       pattern: "infindia_library.parquet"
   - log:
       type: file
       description: DIA-NN log file
-      pattern: "infindia_presearch.log"
+      pattern: "*infindia_presearch.log"
   - versions:
       type: file
       description: File containing software version

@@ -1,0 +1,49 @@
+name: assemble_infin_dia_library
+description: Assemble the experiment-wide InfinDIA empirical spectral library from sharded *.pre.quant pre-search outputs via --use-quant (DIA-NN >= 2.3.0).
+keywords:
+  - DIA-NN
+  - InfinDIA
+  - DIA
+tools:
+  - DIA-NN:
+      description: |
+        DIA-NN - a universal software for data-independent acquisition (DIA) proteomics data processing by Demichev.
+      homepage: https://github.com/vdemichev/DiaNN
+      documentation: https://github.com/vdemichev/DiaNN#infindia
+input:
+  - ms_files:
+      type: file
+      description: All sorted MS files of the experiment
+  - quant:
+      type: file
+      description: Per-file *.pre.quant files produced by INFIN_DIA_PRESEARCH shards
+      pattern: "*.pre.quant"
+  - fasta:
+      type: file
+      description: FASTA sequence database
+      pattern: "*.{fasta,fa,faa}"
+  - diann_config:
+      type: file
+      description: Configuration file generated from SDRF containing DIA-NN CLI flags
+      pattern: "*.cfg"
+  - is_dda:
+      type: boolean
+      description: Whether DDA mode is enabled (auto-detected from SDRF or set via --dda)
+  - diann_license:
+      type: file
+      description: Optional DIA-NN Enterprise license key file (pass [] when not used)
+output:
+  - library:
+      type: file
+      description: Empirical spectral library from the InfinDIA pre-search, used by the conventional search
+      pattern: "infindia_library.parquet"
+  - log:
+      type: file
+      description: DIA-NN log file
+      pattern: "assemble_infindia_library.log"
+  - versions:
+      type: file
+      description: File containing software version
+      pattern: "versions.yml"
+authors:
+  - "@Yixuan39"

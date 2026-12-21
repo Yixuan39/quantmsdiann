@@ -1,5 +1,5 @@
 process INFIN_DIA_PRESEARCH {
-    tag "$fasta.name"
+    tag "${emit_library ? fasta.name : (ms_files instanceof List ? ms_files[0] : ms_files).baseName}"
     label 'process_high'
     label 'diann'
     label 'error_retry'
@@ -17,10 +17,12 @@ process INFIN_DIA_PRESEARCH {
     path(diann_config)
     val(is_dda)
     path(diann_license)  // optional: DIA-NN Enterprise license key (pass [] when not used)
+    val(emit_library)    // true: single-task library output; false: shard-only *.pre.quant output
 
     output:
-    path "infindia_library.parquet", emit: library
-    path "infindia_presearch.log", emit: log
+    path "*.pre.quant", emit: pre_quant
+    path "infindia_library.parquet", optional: true, emit: library
+    path "*infindia_presearch.log", emit: log
     path "versions.yml", emit: versions
 
     when:
@@ -31,6 +33,11 @@ process INFIN_DIA_PRESEARCH {
     // Strip flags managed by the pipeline from extra_args to prevent silent conflicts.
     // Blocked flags are defined centrally in lib/BlockedFlags.groovy — edit there, not here.
     args = BlockedFlags.strip('INFIN_DIA_PRESEARCH', args, log)
+
+    def file_list = ms_files instanceof List ? ms_files : [ms_files]
+    def log_name = emit_library ? "infindia_presearch.log" : "${file_list[0].baseName}_infindia_presearch.log"
+    def out_lib_name = emit_library ? "infindia_library.parquet" : "shard_infindia_library.parquet"
+    def expected_prequants = file_list.collect { f -> "'${f.name.replace('.', '_')}.pre.quant'" }.join(' ')
 
     // SDRF values in diann_config.cfg (ppm tolerances, m/z scan ranges) take precedence;
     // pipeline params fill in any flag the SDRF does not specify. --pre-search needs fixed mass accuracies.
@@ -63,8 +70,10 @@ process INFIN_DIA_PRESEARCH {
 
     // Pass only the two values VersionUtils reads so Nextflow does not hash the entire params
     // map (including launch-time trace_report_suffix), preserving -resume task caching.
-    stage_ms_files = VersionUtils.isNativeRawMode(params.mzml_convert, params.diann_version) ?
-        (ms_files as List).collect { f ->
+    def stage_raw = VersionUtils.isNativeRawMode(params.mzml_convert, params.diann_version)
+    def stage_list = file_list.findAll { f -> stage_raw || f.name.toString().toLowerCase().endsWith('.d') }
+    stage_ms_files = stage_list ?
+        stage_list.collect { f ->
             "if [ -L '${f}' ]; then cp -rL '${f}' '${f}.__staged' && rm -f '${f}' && mv '${f}.__staged' '${f}'; fi"
         }.join('\n    ') : ':'
 
@@ -83,15 +92,16 @@ process INFIN_DIA_PRESEARCH {
         shift 2
     done
 
+    set +e
     diann   `cat ${diann_config}` \\
             \$fallback_args \\
-            --f ${(ms_files as List).join(' --f ')} \\
+            --f ${file_list.join(' --f ')} \\
             --fasta ${fasta} \\
             --temp ./ \\
             --pre-search \\
             ${pre_select_flag} \\
             --gen-spec-lib \\
-            --out-lib infindia_library.parquet \\
+            --out-lib ${out_lib_name} \\
             --missed-cleavages $params.allowed_missed_cleavages \\
             --min-pep-len $params.min_peptide_length \\
             --max-pep-len $params.max_peptide_length \\
@@ -113,10 +123,31 @@ process INFIN_DIA_PRESEARCH {
             ${met_excision} \\
             ${diann_dda_flag} \\
             ${args} \\
-            2>&1 | tee infindia_presearch.log
+            2>&1 | tee ${log_name}
+    diann_rc=\${PIPESTATUS[0]}
+    set -e
 
     if [ -f report.log.txt ]; then
-        cp report.log.txt infindia_presearch.log
+        cp report.log.txt ${log_name}
+    fi
+
+    for pq in ${expected_prequants}; do
+        if [ ! -s "\$pq" ]; then
+            echo "INFIN_DIA_PRESEARCH: missing or empty expected pre-search quant file \$pq (diann exit \$diann_rc)" >&2
+            exit "\${diann_rc:-1}"
+        fi
+    done
+
+    if [ "\$diann_rc" -ne 0 ]; then
+        if [ "${emit_library}" = "false" ] && grep -q "Quantification information saved to" ${log_name} && grep -q "WARNING: library is empty, cannot perform the second MBR pass" ${log_name}; then
+            echo "INFIN_DIA_PRESEARCH: shard saved valid .pre.quant files with 0 single-shard 1%-FDR precursors; deferring library assembly to ASSEMBLE_INFIN_DIA_LIBRARY." >&2
+        else
+            exit "\$diann_rc"
+        fi
+    fi
+
+    if [ "${emit_library}" = "false" ]; then
+        rm -f shard_infindia_library.parquet* report-first-pass*
     fi
 
     cat <<-END_VERSIONS > versions.yml

@@ -621,6 +621,12 @@
                     "description": "Target precursor count (--pre-select N) for the InfinDIA pre-search.",
                     "fa_icon": "fas fa-filter"
                 },
+                "infin_dia_batch_size": {
+                    "type": "integer",
+                    "default": 1,
+                    "description": "Number of MS files per INFIN_DIA_PRESEARCH shard before ASSEMBLE_INFIN_DIA_LIBRARY merges *.pre.quant via --use-quant (set <= 0 to search all files in a single task).",
+                    "fa_icon": "fas fa-cubes"
+                },
                 "save_speclib_tsv": {
                     "type": "boolean",
                     "default": false,

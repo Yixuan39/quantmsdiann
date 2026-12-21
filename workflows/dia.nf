@@ -14,6 +14,7 @@ include { ASSEMBLE_EMPIRICAL_LIBRARY  } from '../modules/local/diann/assemble_em
 include { ASSEMBLE_EMPIRICAL_LIBRARY  as TUNE_ASSEMBLE_LIBRARY      } from '../modules/local/diann/assemble_empirical_library/main'
 include { INSILICO_LIBRARY_GENERATION } from '../modules/local/diann/insilico_library_generation/main'
 include { INFIN_DIA_PRESEARCH         } from '../modules/local/diann/infin_dia_presearch/main'
+include { ASSEMBLE_INFIN_DIA_LIBRARY  } from '../modules/local/diann/assemble_infin_dia_library/main'
 include { INSILICO_LIBRARY_GENERATION as TUNED_LIBRARY_GENERATION   } from '../modules/local/diann/insilico_library_generation/main'
 include { FINE_TUNE_MODELS            } from '../modules/local/diann/fine_tune_models/main'
 include { INDIVIDUAL_ANALYSIS         } from '../modules/local/diann/individual_analysis/main'
@@ -218,15 +219,40 @@ workflow DIA {
         if (params.speclib != null && params.speclib.toString() != "") {
             speclib = channel.from(file(params.speclib, checkIfExists: true))
         } else if (params.enable_infin_dia) {
-            // InfinDIA searches the MS files directly instead of predicting a library for the whole FASTA
-            INFIN_DIA_PRESEARCH(
-                ch_file_preparation_results
-                    .map { result -> result[1] }
-                    .collect( sort: { a, b -> file(a).getName() <=> file(b).getName() } ),
-                ch_searchdb, ch_diann_cfg_val, ch_is_dda, ch_diann_license
-            )
-            ch_software_versions = ch_software_versions.mix(INFIN_DIA_PRESEARCH.out.versions)
-            speclib = INFIN_DIA_PRESEARCH.out.library
+            // InfinDIA searches the MS files directly instead of predicting a library for the whole FASTA.
+            // By default (infin_dia_batch_size >= 1), shard MS files across parallel INFIN_DIA_PRESEARCH tasks
+            // emitting *.pre.quant, then assemble infindia_library.parquet via --use-quant.
+            def infindia_batch = (params.infin_dia_batch_size != null ? params.infin_dia_batch_size : 1) as Integer
+            ch_infindia_all_files = ch_file_preparation_results
+                .map { result -> result[1] }
+                .collect( sort: { a, b -> file(a).getName() <=> file(b).getName() } )
+
+            if (infindia_batch <= 0) {
+                INFIN_DIA_PRESEARCH(
+                    ch_infindia_all_files,
+                    ch_searchdb, ch_diann_cfg_val, ch_is_dda, ch_diann_license,
+                    true
+                )
+                ch_software_versions = ch_software_versions.mix(INFIN_DIA_PRESEARCH.out.versions)
+                speclib = INFIN_DIA_PRESEARCH.out.library
+            } else {
+                ch_infindia_shards = ch_infindia_all_files
+                    .flatMap { files -> (files instanceof List ? files : [files]).collate(infindia_batch) }
+                INFIN_DIA_PRESEARCH(
+                    ch_infindia_shards,
+                    ch_searchdb, ch_diann_cfg_val, ch_is_dda, ch_diann_license,
+                    false
+                )
+                ASSEMBLE_INFIN_DIA_LIBRARY(
+                    ch_infindia_all_files,
+                    INFIN_DIA_PRESEARCH.out.pre_quant.collect(),
+                    ch_searchdb, ch_diann_cfg_val, ch_is_dda, ch_diann_license
+                )
+                ch_software_versions = ch_software_versions
+                    .mix(INFIN_DIA_PRESEARCH.out.versions.first())
+                    .mix(ASSEMBLE_INFIN_DIA_LIBRARY.out.versions)
+                speclib = ASSEMBLE_INFIN_DIA_LIBRARY.out.library
+            }
         } else {
             INSILICO_LIBRARY_GENERATION(ch_searchdb, ch_diann_cfg_val, ch_is_dda, [], [], [], ch_diann_license)
             speclib = INSILICO_LIBRARY_GENERATION.out.predict_speclib
